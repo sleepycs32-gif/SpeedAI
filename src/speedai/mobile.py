@@ -7,11 +7,18 @@ backend, which selects llama.cpp on Android and llama-cpp-python on desktop.
 from __future__ import annotations
 
 import os
+import json
+import re
 import shutil
+import ssl
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Callable
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, unquote, urlparse
+from urllib.request import Request, urlopen
 
 from kivy.app import App
 from kivy.clock import Clock
@@ -113,6 +120,14 @@ class SpeedAIApp(App):
             14, MUTED, height=dp(48),
         ))
         self.home.add_widget(self._status_card())
+        self.huggingface_button = self._button(
+            "Get a model from Hugging Face", self.show_huggingface_import,
+        )
+        self.huggingface_button.size_hint_y = None
+        self.huggingface_button.height = dp(48)
+        self.huggingface_button._surface_color.rgba = PANEL_RAISED
+        self.huggingface_button.color = TEXT
+        self.home.add_widget(self.huggingface_button)
         self.home.add_widget(self._label("QUICK START", 10, MUTED, mono=True, height=dp(20)))
 
         actions = GridLayout(cols=2, spacing=dp(9), size_hint_y=None, height=dp(104))
@@ -366,6 +381,305 @@ class SpeedAIApp(App):
             if modal:
                 modal.dismiss()
             self._load_model(Path(str(paths[0])))
+
+    def show_huggingface_import(self) -> None:
+        modal = ModalView(size_hint=(0.94, 0.9), background_color=BG)
+        content = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(9))
+        content.add_widget(self._label("GET A MODEL", 14, NEON, bold=True, mono=True, height=dp(28)))
+        content.add_widget(self._label(
+            "Enter a Hugging Face model repository. Choose one GGUF file to download.",
+            12, MUTED, height=dp(42),
+        ))
+
+        self.hf_repo_input = TextInput(
+            hint_text="owner/repository or huggingface.co URL",
+            multiline=False,
+            size_hint_y=None,
+            height=dp(46),
+            background_normal="",
+            background_active="",
+            background_color=PANEL_RAISED,
+            foreground_color=TEXT,
+            hint_text_color=MUTED,
+            cursor_color=NEON,
+            padding=(dp(12), dp(11)),
+        )
+        content.add_widget(self.hf_repo_input)
+        self.hf_revision_input = TextInput(
+            text="main",
+            hint_text="Branch or revision",
+            multiline=False,
+            size_hint_y=None,
+            height=dp(42),
+            background_normal="",
+            background_active="",
+            background_color=PANEL_RAISED,
+            foreground_color=TEXT,
+            hint_text_color=MUTED,
+            cursor_color=NEON,
+            padding=(dp(12), dp(9)),
+        )
+        content.add_widget(self.hf_revision_input)
+        self.hf_status = self._label("Public repositories are supported.", 11, MUTED, height=dp(28))
+        content.add_widget(self.hf_status)
+
+        self.hf_files = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(7))
+        self.hf_files.bind(minimum_height=self.hf_files.setter("height"))
+        files_scroll = ScrollView(do_scroll_x=False, bar_width=dp(2))
+        files_scroll.add_widget(self.hf_files)
+        content.add_widget(files_scroll)
+
+        find_button = self._button(
+            "Find GGUF files",
+            lambda: self._find_huggingface_files(
+                modal, self.hf_repo_input.text, self.hf_revision_input.text,
+            ),
+            accent=True,
+        )
+        find_button.size_hint_y = None
+        find_button.height = dp(44)
+        content.add_widget(find_button)
+        actions = BoxLayout(size_hint_y=None, height=dp(40), spacing=dp(8))
+        self.hf_cancel_button = self._button("Cancel download", self._cancel_hf_download)
+        self.hf_cancel_button.disabled = True
+        close_button = self._button("Close", self._close_huggingface_import)
+        actions.add_widget(self.hf_cancel_button)
+        actions.add_widget(close_button)
+        content.add_widget(actions)
+        modal.add_widget(content)
+        self.hf_modal = modal
+        modal.open()
+
+    @staticmethod
+    def _parse_huggingface_repo(value: str, revision: str) -> tuple[str, str]:
+        value = value.strip()
+        if not value:
+            raise ValueError("Enter a Hugging Face repository or URL.")
+        if value.startswith(("http://", "https://")):
+            parsed = urlparse(value)
+            if parsed.netloc.lower() not in ("huggingface.co", "www.huggingface.co"):
+                raise ValueError("Use a URL from huggingface.co.")
+            parts = [unquote(part) for part in parsed.path.strip("/").split("/") if part]
+            if len(parts) >= 2 and parts[2:3] == ["tree"]:
+                revision = "/".join(parts[3:]) or revision
+            elif len(parts) >= 2 and parts[2:3] == ["resolve"]:
+                revision = "/".join(parts[3:]) or revision
+            value = "/".join(parts[:2])
+        repo_id = value.strip("/")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo_id):
+            raise ValueError("Use a repository ID in owner/name format.")
+        revision = revision.strip() or "main"
+        if ".." in revision or revision.startswith("/"):
+            raise ValueError("That repository revision is invalid.")
+        return repo_id, revision
+
+    def _find_huggingface_files(self, modal: ModalView, repo_input: str, revision_input: str) -> None:
+        try:
+            repo_id, revision = self._parse_huggingface_repo(repo_input, revision_input)
+        except ValueError as exc:
+            self.hf_status.text = str(exc)
+            return
+
+        self.hf_repo_id = repo_id
+        self.hf_revision = revision
+        self.hf_status.text = "Looking for GGUF files…"
+        self.hf_files.clear_widgets()
+
+        def worker() -> None:
+            try:
+                files = self._fetch_huggingface_gguf_files(repo_id, revision)
+                Clock.schedule_once(lambda _dt, found=files: self._show_huggingface_files(found), 0)
+            except Exception as exc:
+                message = str(exc)
+                Clock.schedule_once(lambda _dt, error=message: setattr(self.hf_status, "text", error), 0)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    @staticmethod
+    def _fetch_huggingface_gguf_files(repo_id: str, revision: str) -> list[dict[str, object]]:
+        repo_path = quote(repo_id, safe="/")
+        revision_path = quote(revision, safe="/")
+        next_url = (
+            f"https://huggingface.co/api/models/{repo_path}/tree/{revision_path}"
+            "?recursive=true&expand=true&limit=50"
+        )
+        files: list[dict[str, object]] = []
+        import certifi
+
+        context = ssl.create_default_context(cafile=certifi.where())
+        while next_url:
+            request = Request(next_url, headers={"User-Agent": "SpeedAI/0.1", "Accept": "application/json"})
+            try:
+                with urlopen(request, timeout=30, context=context) as response:
+                    entries = json.loads(response.read().decode("utf-8"))
+                    link_header = response.headers.get("Link", "")
+            except HTTPError as exc:
+                if exc.code in (401, 403):
+                    raise RuntimeError("Hugging Face requires access approval or a login for this repository.") from exc
+                if exc.code == 404:
+                    raise RuntimeError("Repository or revision not found. Check its Hugging Face URL.") from exc
+                raise RuntimeError(f"Hugging Face returned HTTP {exc.code}.") from exc
+            except URLError as exc:
+                raise RuntimeError(f"Could not reach Hugging Face: {exc.reason}") from exc
+
+            for entry in entries:
+                path = str(entry.get("path", ""))
+                if not path.lower().endswith(".gguf"):
+                    continue
+                size = entry.get("size")
+                if size is None and isinstance(entry.get("lfs"), dict):
+                    size = entry["lfs"].get("size")
+                files.append({"path": path, "size": int(size) if size is not None else None})
+            next_match = re.search(r'<([^>]+)>\s*;\s*rel="next"', link_header)
+            next_url = next_match.group(1) if next_match else ""
+
+        if not files:
+            raise RuntimeError("No .gguf files were found in that repository revision.")
+        files.sort(key=lambda item: item["size"] if item["size"] is not None else float("inf"))
+        return files
+
+    def _show_huggingface_files(self, files: list[dict[str, object]]) -> None:
+        self.hf_status.text = f"Found {len(files)} GGUF file(s). Choose one to download."
+        for file_info in files:
+            path = str(file_info["path"])
+            size = file_info.get("size")
+            size_text = self._format_bytes(size) if isinstance(size, int) else "size unknown"
+            button = self._button(
+                f"{path}\n{size_text}",
+                lambda selected=file_info: self._download_huggingface_file(selected),
+            )
+            button.size_hint_y = None
+            button.height = dp(58)
+            button.font_size = sp(11)
+            button.halign = "left"
+            button.padding = (dp(12), dp(4))
+            self.hf_files.add_widget(button)
+
+    @staticmethod
+    def _format_bytes(value: int | float | None) -> str:
+        if value is None:
+            return "Unknown size"
+        size = float(value)
+        for unit in ("B", "KB", "MB", "GB", "TB"):
+            if size < 1024 or unit == "TB":
+                return f"{size:.1f} {unit}"
+            size /= 1024
+        return f"{size:.1f} TB"
+
+    def _download_huggingface_file(self, file_info: dict[str, object]) -> None:
+        if getattr(self, "_hf_download_active", False):
+            self.hf_status.text = "A model download is already running."
+            return
+        repo_id = self.hf_repo_id
+        revision = self.hf_revision
+        remote_path = str(file_info["path"])
+        expected_size = file_info.get("size")
+        repo_parts = repo_id.split("/")
+        safe_revision = re.sub(r"[^A-Za-z0-9_.-]+", "_", revision).strip("._") or "main"
+        remote_parts = remote_path.split("/")
+        if any(part in ("", ".", "..") for part in remote_parts):
+            self.hf_status.text = "The repository returned an invalid file path."
+            return
+
+        models_root = Path(self.user_data_dir) / "models" / "huggingface"
+        destination = models_root.joinpath(*repo_parts, safe_revision, *remote_parts)
+        temporary_path = destination.with_name(destination.name + ".partial")
+        self._hf_download_cancel = threading.Event()
+        self._hf_download_active = True
+        for button in self.hf_files.children:
+            button.disabled = True
+        self.hf_cancel_button.disabled = False
+        self.hf_status.text = "Preparing download…"
+
+        def worker() -> None:
+            try:
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                if destination.is_file() and isinstance(expected_size, int) and destination.stat().st_size == expected_size:
+                    Clock.schedule_once(lambda _dt: self._huggingface_download_finished(destination), 0)
+                    return
+                free_bytes = shutil.disk_usage(destination.parent).free
+                if isinstance(expected_size, int) and free_bytes < expected_size:
+                    raise OSError(f"Not enough free space. This file needs {self._format_bytes(expected_size)}.")
+
+                repo_path = quote(repo_id, safe="/")
+                revision_path = quote(revision, safe="/")
+                file_path = quote(remote_path, safe="/")
+                url = f"https://huggingface.co/{repo_path}/resolve/{revision_path}/{file_path}?download=true"
+                request = Request(url, headers={"User-Agent": "SpeedAI/0.1"})
+                import certifi
+
+                context = ssl.create_default_context(cafile=certifi.where())
+                with urlopen(request, timeout=60, context=context) as response:
+                    total = int(response.headers.get("Content-Length") or expected_size or 0)
+                    downloaded = 0
+                    last_update = 0.0
+                    with temporary_path.open("wb") as output:
+                        while True:
+                            if self._hf_download_cancel.is_set():
+                                raise InterruptedError("Download canceled.")
+                            chunk = response.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            output.write(chunk)
+                            downloaded += len(chunk)
+                            now = time.monotonic()
+                            if now - last_update >= 0.5 and total:
+                                percent = min(100, int(downloaded * 100 / total))
+                                message = (
+                                    f"Downloading {Path(remote_path).name} · {percent}%\n"
+                                    f"{self._format_bytes(downloaded)} of {self._format_bytes(total)}"
+                                )
+                                Clock.schedule_once(lambda _dt, text=message: setattr(self.hf_status, "text", text), 0)
+                                last_update = now
+                if isinstance(expected_size, int) and downloaded != expected_size:
+                    raise OSError(
+                        f"Download size did not match. Expected {self._format_bytes(expected_size)}, "
+                        f"received {self._format_bytes(downloaded)}."
+                    )
+                temporary_path.replace(destination)
+                Clock.schedule_once(lambda _dt: self._huggingface_download_finished(destination), 0)
+            except InterruptedError:
+                temporary_path.unlink(missing_ok=True)
+                Clock.schedule_once(lambda _dt: self._huggingface_download_canceled(), 0)
+            except Exception as exc:
+                temporary_path.unlink(missing_ok=True)
+                message = str(exc)
+                Clock.schedule_once(lambda _dt, error=message: self._huggingface_download_failed(error), 0)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _cancel_hf_download(self) -> None:
+        cancel_event = getattr(self, "_hf_download_cancel", None)
+        if cancel_event is not None:
+            cancel_event.set()
+            self.hf_cancel_button.disabled = True
+            self.hf_status.text = "Canceling download…"
+
+    def _close_huggingface_import(self) -> None:
+        cancel_event = getattr(self, "_hf_download_cancel", None)
+        if cancel_event is not None:
+            cancel_event.set()
+        self.hf_modal.dismiss()
+
+    def _huggingface_download_finished(self, path: Path) -> None:
+        self._hf_download_active = False
+        self.hf_cancel_button.disabled = True
+        self.hf_modal.dismiss()
+        self._load_model(path)
+
+    def _huggingface_download_canceled(self) -> None:
+        self._hf_download_active = False
+        self.hf_cancel_button.disabled = True
+        for button in self.hf_files.children:
+            button.disabled = False
+        self.hf_status.text = "Download canceled."
+
+    def _huggingface_download_failed(self, message: str) -> None:
+        self._hf_download_active = False
+        self.hf_cancel_button.disabled = True
+        for button in self.hf_files.children:
+            button.disabled = False
+        self.hf_status.text = f"Download failed: {message[:140]}"
 
     def _load_model(self, path: Path) -> None:
         self.current_model = path

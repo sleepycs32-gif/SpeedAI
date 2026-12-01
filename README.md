@@ -67,7 +67,10 @@ buildozer android debug
 
 The native library is built for 64-bit ARM Android devices and included in the
 APK. The Android app uses it through the `ctypes` backend; desktop continues to
-use `llama-cpp-python`. Select a GGUF model stored on the phone from the app.
+use `llama-cpp-python`. On Android, select a local GGUF file or enter a public
+Hugging Face model repository, choose one of its GGUF variants, and download it
+into SpeedAI's private model storage. Downloads show file size and progress and
+can be canceled. Leave enough free storage for the imported model.
 
 Windows users can build without installing Linux locally by pushing the project
 to GitHub. The workflow in `.github/workflows/android-apk.yml` builds the native
