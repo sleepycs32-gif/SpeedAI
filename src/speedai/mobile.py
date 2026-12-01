@@ -87,10 +87,17 @@ class SpeedAIApp(App):
         root = BoxLayout(orientation="vertical", spacing=0, padding=0)
         root.canvas.before.clear()
         with root.canvas.before:
-            from kivy.graphics import Color, Rectangle
+            from kivy.graphics import Color, Line, Rectangle
 
             Color(*BG)
             self._background = Rectangle(pos=root.pos, size=root.size)
+            Color(57 / 255, 255 / 255, 136 / 255, 0.12)
+            self._grid_rows = [Line(points=(0, 0, 0, 0), width=dp(0.55)) for _ in range(11)]
+            Color(57 / 255, 255 / 255, 136 / 255, 0.10)
+            self._grid_rays = [Line(points=(0, 0, 0, 0), width=dp(0.55)) for _ in range(19)]
+            Color(57 / 255, 255 / 255, 136 / 255, 0.035)
+            self._scan_glow = Rectangle(pos=(0, 0), size=(0, dp(32)))
+        self._background_phase = 0.0
         root.bind(pos=self._sync_background, size=self._sync_background)
 
         top = BoxLayout(size_hint_y=None, height=dp(54), spacing=dp(8), padding=(dp(12), dp(6)))
@@ -223,7 +230,38 @@ class SpeedAIApp(App):
         self._restore_model()
         if sys.platform == "android" or "ANDROID_ARGUMENT" in os.environ:
             Clock.schedule_once(self._apply_android_bottom_inset, 1)
+        self._background_animation = Clock.schedule_interval(self._animate_background, 1 / 20)
         return root
+
+    def _animate_background(self, dt: float) -> None:
+        """Draw the same low-contrast moving neon grid used by the desktop UI."""
+        if not self.root:
+            return
+        self._background_phase = (self._background_phase + dt * 1.05) % (4 * 3.14159265)
+        width, height = self.root.size
+        if width <= 0 or height <= 0:
+            return
+
+        import math
+
+        phase = self._background_phase
+        horizon = height * (0.40 + math.sin(phase * 0.28) * 0.008)
+        for index, line in enumerate(self._grid_rows):
+            progress = index / (len(self._grid_rows) - 1)
+            wave = math.sin(phase * 1.5 + index * 0.7) * dp(1.4 + progress * 2.4)
+            y = horizon + (height - horizon) * (progress**1.72) + wave
+            line.points = (0, y, width, y)
+
+        vanishing_x = width * 0.56
+        for index, line in enumerate(self._grid_rays):
+            end_x = -width + (3 * width * index / (len(self._grid_rays) - 1))
+            drift = math.sin(phase * 0.8 + end_x * 0.004) * dp(10)
+            line.points = (vanishing_x + drift, horizon, end_x, height)
+
+        scan_progress = (phase * 0.12) % 1.0
+        scan_y = horizon + (height - horizon) * scan_progress
+        self._scan_glow.pos = (0, scan_y - dp(16))
+        self._scan_glow.size = (width, dp(32))
 
     def _apply_android_bottom_inset(self, _dt: float) -> None:
         """Keep the bottom tabs clear of Android 15's edge-to-edge nav bar."""
