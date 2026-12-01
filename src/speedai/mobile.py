@@ -461,9 +461,39 @@ class SpeedAIApp(App):
         bubble.bind(texture_size=resize_message)
         bubble.bind(size=lambda obj, _v: setattr(obj, "text_size", (obj.width - dp(28), None)))
         anchor.add_widget(bubble)
+        bubble._speedai_anchor = anchor
         self.messages_layout.add_widget(anchor)
         self.chat_scroll.scroll_y = 0
         return bubble
+
+    def _add_assistant_actions(self, bubble: Label, *, can_regenerate: bool) -> None:
+        actions = BoxLayout(
+            size_hint=(1, None),
+            height=dp(32),
+            spacing=dp(7),
+            padding=(dp(5), 0, 0, 0),
+        )
+        copy_button = self._button("Copy", lambda: self._copy_message(bubble.text), width=dp(62))
+        copy_button.size_hint_y = None
+        copy_button.height = dp(28)
+        actions.add_widget(copy_button)
+        if can_regenerate:
+            again_button = self._button("Regenerate", lambda: self._regenerate(bubble), width=dp(92))
+            again_button.size_hint_y = None
+            again_button.height = dp(28)
+            actions.add_widget(again_button)
+        actions.add_widget(Label())
+        self.messages_layout.add_widget(actions)
+        bubble._speedai_actions = actions
+
+    def _copy_message(self, text: str) -> None:
+        try:
+            from kivy.core.clipboard import Clipboard
+
+            Clipboard.copy(text)
+            self.footer_status.text = "RESPONSE COPIED"
+        except Exception as exc:
+            self.footer_status.text = f"COPY FAILED  ·  {str(exc)[:50]}"
 
     def send_or_stop(self) -> None:
         if self.generating:
@@ -484,24 +514,33 @@ class SpeedAIApp(App):
             self.conversation_id = self.store.create_conversation(prompt, str(self.current_model))
         self.store.save_message(self.conversation_id, "user", prompt)
         self._add_message(prompt, user=True)
-        self.assistant_label = self._add_message("", user=False)
         history = [
             {"role": role, "content": content}
             for role, content in self.store.get_messages(self.conversation_id)
         ]
+        self._start_generation(history)
+
+    def _start_generation(self, history: list[dict[str, str]]) -> None:
+        if self.engine is None:
+            return
+        self.assistant_label = self._add_message("", user=False)
         self.generating = True
         self.send_button.text = "Stop"
         self.send_button.background_color = PANEL_RAISED
         self.footer_status.text = "GENERATING  ·  ON DEVICE"
+        engine = self.engine
 
         def worker() -> None:
             try:
-                stream, _metrics = self.engine.stream_chat(history)
+                stream, metrics = engine.stream_chat(history)
                 answer = ""
                 for chunk in stream:
                     answer += chunk
                     Clock.schedule_once(lambda _dt, part=chunk: self._append_token(part), 0)
-                Clock.schedule_once(lambda _dt, result=answer: self._generation_finished(result), 0)
+                Clock.schedule_once(
+                    lambda _dt, result=answer, stats=dict(metrics): self._generation_finished(result, stats),
+                    0,
+                )
             except Exception as exc:
                 Clock.schedule_once(lambda _dt, message=str(exc): self._generation_failed(message), 0)
 
@@ -511,19 +550,43 @@ class SpeedAIApp(App):
         if self.assistant_label:
             self.assistant_label.text += token
 
-    def _generation_finished(self, answer: str) -> None:
+    def _generation_finished(self, answer: str, metrics: dict[str, float | int | None]) -> None:
         self.generating = False
         self.send_button.text = "Send"
         self.send_button.background_color = NEON
-        self.footer_status.text = "MODEL READY  ·  ON DEVICE"
+        first_token = metrics.get("time_to_first_token")
+        total = metrics.get("total_seconds")
+        token_count = int(metrics.get("completion_tokens") or 0)
+        rate = token_count / float(total) if total and float(total) > 0 else 0.0
+        first_text = f"{float(first_token):.2f}s" if first_token is not None else "—"
+        self.footer_status.text = f"FIRST TOKEN {first_text}  ·  {rate:.1f} TOK/S"
         if answer and self.conversation_id is not None:
             self.store.save_message(self.conversation_id, "assistant", answer)
+            if self.assistant_label is not None:
+                self._add_assistant_actions(self.assistant_label, can_regenerate=True)
         self.store.touch_conversation(self.conversation_id)
 
     def _generation_failed(self, message: str) -> None:
         self.generating = False
         self.send_button.text = "Send"
         self._set_error(message)
+
+    def _regenerate(self, bubble: Label) -> None:
+        if self.generating or self.conversation_id is None or self.engine is None:
+            return
+        messages = self.store.get_messages(self.conversation_id)
+        if not messages or messages[-1][0] != "assistant" or messages[-1][1] != bubble.text:
+            self.footer_status.text = "ONLY THE LATEST RESPONSE CAN BE REGENERATED"
+            return
+        if not self.store.delete_latest_message(self.conversation_id, "assistant"):
+            return
+
+        for widget in (getattr(bubble, "_speedai_actions", None), getattr(bubble, "_speedai_anchor", None)):
+            if widget is not None and widget.parent is not None:
+                widget.parent.remove_widget(widget)
+        self._start_generation(
+            [{"role": role, "content": content} for role, content in messages[:-1]]
+        )
 
     def new_chat(self) -> None:
         if self.generating:
@@ -564,8 +627,14 @@ class SpeedAIApp(App):
             if model_path.is_file() and model_path != self.current_model:
                 self._load_model(model_path)
         self.messages_layout.clear_widgets()
-        for role, content in self.store.get_messages(conversation_id):
-            self._add_message(content, user=role == "user")
+        messages = self.store.get_messages(conversation_id)
+        for index, (role, content) in enumerate(messages):
+            bubble = self._add_message(content, user=role == "user")
+            if role == "assistant":
+                self._add_assistant_actions(
+                    bubble,
+                    can_regenerate=index == len(messages) - 1,
+                )
         modal.dismiss()
         self._show_chat()
 

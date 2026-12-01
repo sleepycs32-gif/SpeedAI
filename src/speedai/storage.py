@@ -108,6 +108,22 @@ class ConversationStore:
             ).fetchall()
         return [(row["role"], row["content"]) for row in rows]
 
+    def delete_latest_message(self, conversation_id: int, role: str) -> bool:
+        """Delete the newest message only when it matches the expected role."""
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT id, role FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT 1",
+                (conversation_id,),
+            ).fetchone()
+            if row is None or row["role"] != role:
+                return False
+            connection.execute("DELETE FROM messages WHERE id = ?", (row["id"],))
+            connection.execute(
+                "UPDATE conversations SET updated_at = ? WHERE id = ?",
+                (self._now(), conversation_id),
+            )
+            return True
+
     def get_setting(self, key: str, default: str | None = None) -> str | None:
         with self._connect() as connection:
             row = connection.execute(
