@@ -34,11 +34,11 @@ from .engine import LocalEngine
 from .storage import ConversationStore
 
 
-ACCENT = "#39FF88"
-MUTED = "#789A86"
-PANEL = "#111813"
-PANEL_2 = "#172219"
-BG = "#050806"
+ACCENT = "#65E6A7"
+MUTED = "#87968D"
+PANEL = "#151A17"
+PANEL_2 = "#1B231E"
+BG = "#0B0F0C"
 
 
 class GridBackdrop(QWidget):
@@ -147,9 +147,14 @@ class MessageBubble(QFrame):
     def __init__(self, text: str, *, user: bool) -> None:
         super().__init__()
         self.setObjectName("userBubble" if user else "assistantBubble")
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+        self.setMaximumWidth(760)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setContentsMargins(18, 13, 18, 15)
+        layout.setSpacing(6)
+        role = QLabel("YOU" if user else "SPEEDAI")
+        role.setObjectName("messageRole")
+        layout.addWidget(role)
         label = QLabel(text)
         label.setTextFormat(Qt.TextFormat.PlainText)
         label.setWordWrap(True)
@@ -168,6 +173,7 @@ class ChatView(QWidget):
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.viewport().setStyleSheet("background: transparent;")
 
         self.content = QWidget()
         self.messages = QVBoxLayout(self.content)
@@ -179,7 +185,11 @@ class ChatView(QWidget):
 
     def add_message(self, text: str, *, user: bool) -> MessageBubble:
         bubble = MessageBubble(text, user=user)
-        self.messages.insertWidget(self.messages.count() - 1, bubble)
+        self.messages.insertWidget(
+            self.messages.count() - 1,
+            bubble,
+            alignment=Qt.AlignmentFlag.AlignRight if user else Qt.AlignmentFlag.AlignLeft,
+        )
         self.scroll_to_bottom()
         return bubble
 
@@ -196,8 +206,8 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("SpeedAI")
-        self.resize(1440, 900)
-        self.setMinimumSize(1100, 720)
+        self.resize(1360, 860)
+        self.setMinimumSize(900, 640)
         self.current_model: Path | None = None
         self.current_assistant: MessageBubble | None = None
         self.current_conversation_id: int | None = None
@@ -227,34 +237,24 @@ class MainWindow(QMainWindow):
         self.restore_last_model()
 
     def build_ui(self) -> None:
-        root = QWidget()
-        root.setObjectName("root")
-        root_layout = QStackedLayout(root)
-        root_layout.setContentsMargins(0, 0, 0, 0)
-        root_layout.setStackingMode(QStackedLayout.StackingMode.StackAll)
-        self.setCentralWidget(root)
-
-        backdrop = GridBackdrop()
         foreground = QWidget()
         foreground.setObjectName("appForeground")
         foreground_layout = QHBoxLayout(foreground)
         foreground_layout.setContentsMargins(0, 0, 0, 0)
         foreground_layout.setSpacing(0)
-        root_layout.addWidget(backdrop)
-        root_layout.addWidget(foreground)
-        root_layout.setCurrentWidget(foreground)
+        self.setCentralWidget(foreground)
 
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
         sidebar.setFixedWidth(238)
         side = QVBoxLayout(sidebar)
-        side.setContentsMargins(20, 22, 20, 20)
-        side.setSpacing(14)
+        side.setContentsMargins(18, 20, 16, 16)
+        side.setSpacing(12)
 
         brand = QHBoxLayout()
         brand.setContentsMargins(0, 0, 0, 0)
         brand.setSpacing(0)
-        brand_speed = QLabel("SPEED")
+        brand_speed = QLabel("Speed")
         brand_speed.setObjectName("brandSpeed")
         brand_ai = QLabel("AI")
         brand_ai.setObjectName("brandAi")
@@ -271,18 +271,23 @@ class MainWindow(QMainWindow):
         recent_label.setObjectName("sectionLabel")
         side.addWidget(recent_label)
 
-        self.recent_list = QVBoxLayout()
+        recent_holder = QWidget()
+        self.recent_list = QVBoxLayout(recent_holder)
         self.recent_list.setContentsMargins(0, 0, 0, 0)
         self.recent_list.setSpacing(2)
-        side.addLayout(self.recent_list)
-
-        side.addStretch()
+        self.recent_scroll = QScrollArea()
+        self.recent_scroll.setObjectName("recentScroll")
+        self.recent_scroll.setWidgetResizable(True)
+        self.recent_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.recent_scroll.setWidget(recent_holder)
+        self.recent_scroll.viewport().setStyleSheet("background: transparent;")
+        side.addWidget(self.recent_scroll, 1)
 
         sidebar_footer = QVBoxLayout()
         sidebar_footer.setSpacing(6)
-        footer_title = QLabel("PRIVATE BY DESIGN")
+        footer_title = QLabel("LOCAL BY DESIGN")
         footer_title.setObjectName("sectionLabel")
-        footer_copy = QLabel("Runs on your machine.\nNo account required.")
+        footer_copy = QLabel("Your model stays on this computer.")
         footer_copy.setObjectName("sidebarFooterCopy")
         sidebar_footer.addWidget(footer_title)
         sidebar_footer.addWidget(footer_copy)
@@ -299,14 +304,15 @@ class MainWindow(QMainWindow):
         header = QFrame()
         header.setObjectName("header")
         header_layout = QHBoxLayout(header)
-        header_layout.setContentsMargins(34, 24, 34, 22)
-        header_layout.setSpacing(12)
-        title = QLabel("New conversation")
+        header_layout.setContentsMargins(34, 18, 34, 16)
+        header_layout.setSpacing(14)
+        title = QLabel("Chat")
         title.setObjectName("screenTitle")
         header_layout.addWidget(title)
         header_layout.addStretch()
-        fast_local = QLabel("FAST / LOCAL")
+        fast_local = QLabel("NO MODEL")
         fast_local.setObjectName("fastLocal")
+        self.local_badge = fast_local
         header_layout.addWidget(fast_local)
         self.model_button = QPushButton("Choose model  ›")
         self.model_button.setObjectName("modelButton")
@@ -320,9 +326,9 @@ class MainWindow(QMainWindow):
         self.welcome = QWidget()
         self.welcome.setObjectName("welcome")
         welcome_layout = QVBoxLayout(self.welcome)
-        welcome_layout.setContentsMargins(80, 80, 80, 44)
-        welcome_layout.setSpacing(20)
-        welcome_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        welcome_layout.setContentsMargins(64, 52, 64, 36)
+        welcome_layout.setSpacing(18)
+        welcome_layout.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
 
         signal = QHBoxLayout()
         signal.setSpacing(9)
@@ -330,22 +336,22 @@ class MainWindow(QMainWindow):
         signal_bar.setObjectName("signalBar")
         signal_bar.setFixedSize(28, 3)
         signal.addWidget(signal_bar)
-        signal_label = QLabel("01 / READY WHEN YOU ARE")
+        signal_label = QLabel("YOUR PRIVATE AI WORKSPACE")
         signal_label.setObjectName("signalLabel")
         signal.addWidget(signal_label)
         signal.addStretch()
         welcome_layout.addLayout(signal)
 
-        headline = QLabel("Fast answers.\nPrivate by default.")
+        headline = QLabel("What can I help\nyou think through?")
         headline.setObjectName("headline")
-        subhead = QLabel("A local AI workspace built for low latency,\nclear thinking, and zero cloud dependency.")
+        subhead = QLabel("Fast, useful answers from a model running right here on your computer.")
         subhead.setObjectName("subhead")
         welcome_layout.addWidget(headline)
         welcome_layout.addWidget(subhead)
 
         quick_row = QHBoxLayout()
         quick_row.setSpacing(8)
-        for text in ("Summarize this", "Brainstorm ideas", "Explain a concept"):
+        for text in ("Summarize notes", "Brainstorm ideas", "Explain a concept"):
             button = QPushButton(text)
             button.setObjectName("quickButton")
             button.setFixedHeight(36)
@@ -355,24 +361,10 @@ class MainWindow(QMainWindow):
         welcome_layout.addSpacing(8)
         welcome_layout.addLayout(quick_row)
 
-        speed_note = QHBoxLayout()
-        speed_note.setContentsMargins(0, 24, 0, 0)
-        speed_note.setSpacing(13)
-        note_rail = QLabel()
-        note_rail.setObjectName("noteRail")
-        note_rail.setFixedSize(2, 43)
-        speed_note.addWidget(note_rail)
-        note_copy = QVBoxLayout()
-        note_copy.setSpacing(4)
-        note_title = QLabel("DESIGNED FOR SPEED")
-        note_title.setObjectName("signalLabel")
-        note_body = QLabel("The model stays warm between messages,\nso the next answer starts immediately.")
-        note_body.setObjectName("noteBody")
-        note_copy.addWidget(note_title)
-        note_copy.addWidget(note_body)
-        speed_note.addLayout(note_copy)
-        speed_note.addStretch()
-        welcome_layout.addLayout(speed_note)
+        welcome_layout.addSpacing(16)
+        model_hint = QLabel("Choose a model above to start a conversation.")
+        model_hint.setObjectName("modelHint")
+        welcome_layout.addWidget(model_hint)
         main_layout.addWidget(self.welcome, 1)
 
         self.chat = ChatView()
@@ -385,11 +377,11 @@ class MainWindow(QMainWindow):
         composer_layout = QHBoxLayout(composer)
         composer_layout.setContentsMargins(14, 10, 10, 10)
         self.prompt = QLineEdit()
-        self.prompt.setPlaceholderText("Ask anything locally…")
+        self.prompt.setPlaceholderText("Message SpeedAI…")
         self.prompt.returnPressed.connect(self.send_message)
         composer_layout.addWidget(self.prompt)
         composer_layout.addStretch()
-        keyboard_hint = QLabel("↵")
+        keyboard_hint = QLabel("Enter to send")
         keyboard_hint.setObjectName("metrics")
         composer_layout.addWidget(keyboard_hint)
         self.send_button = QPushButton("Send  →")
@@ -403,7 +395,7 @@ class MainWindow(QMainWindow):
         self.metrics.setObjectName("metrics")
         footer.addWidget(self.metrics)
         footer.addStretch()
-        offline = QLabel("OFFLINE MODE  /  NOTHING LEAVES THIS DEVICE")
+        offline = QLabel("LOCAL MODEL  ·  PRIVATE BY DEFAULT")
         offline.setObjectName("metrics")
         footer.addWidget(offline)
         main_layout.addLayout(footer)
@@ -414,6 +406,7 @@ class MainWindow(QMainWindow):
         if not path:
             return
         self.current_model = Path(path)
+        self.local_badge.setText("LOADING MODEL")
         self.status.setText("LOCAL  •  LOADING")
         self.model_button.setText(f"{self.current_model.name}  ›")
         self.send_button.setEnabled(False)
@@ -425,6 +418,7 @@ class MainWindow(QMainWindow):
         if not saved_path or not Path(saved_path).is_file():
             return
         self.current_model = Path(saved_path)
+        self.local_badge.setText("LOADING MODEL")
         self.model_button.setText(f"{self.current_model.name}  ›")
         self.send_button.setEnabled(False)
         self.metrics.setText("Loading last model…")
@@ -486,6 +480,7 @@ class MainWindow(QMainWindow):
 
     @Slot(str)
     def on_model_loaded(self, path: str) -> None:
+        self.local_badge.setText("MODEL READY")
         self.status.setText("LOCAL  •  READY")
         self.send_button.setEnabled(True)
         self.settings.setValue("last_model", path)
@@ -494,6 +489,7 @@ class MainWindow(QMainWindow):
     @Slot(str)
     def on_error(self, message: str) -> None:
         self.generating = False
+        self.local_badge.setText("MODEL ERROR")
         self.status.setText("LOCAL  •  ERROR")
         self.send_button.setEnabled(False)
         self.send_button.setText("Send  →")
@@ -525,6 +521,7 @@ class MainWindow(QMainWindow):
         self.current_assistant = self.chat.add_message("", user=False)
         self.prompt.clear()
         self.generating = True
+        self.local_badge.setText("GENERATING")
         self.send_button.setEnabled(True)
         self.send_button.setText("Stop  ■")
         self.status.setText("LOCAL  •  THINKING")
@@ -552,6 +549,7 @@ class MainWindow(QMainWindow):
             )
             self.refresh_recent()
         self.generating = False
+        self.local_badge.setText("MODEL READY")
         self.send_button.setEnabled(True)
         self.send_button.setText("Send  →")
         self.status.setText("LOCAL  •  READY")
@@ -581,44 +579,48 @@ class MainWindow(QMainWindow):
     @staticmethod
     def stylesheet() -> str:
         return f"""
-            QWidget {{ color: #E8E9F0; font-family: 'Segoe UI'; font-size: 13px; }}
+            QWidget {{ color: #E6EEE8; font-family: Arial; font-size: 13px; }}
             QMainWindow {{ background: {BG}; }}
-            #root, #appForeground, #mainWorkspace, #welcome, #chatView {{ background: transparent; }}
-            #sidebar {{ background: rgba(8, 13, 9, 238); border-right: 1px solid #183021; }}
-            #brandSpeed, #brandAi {{ font-family: 'IBM Plex Mono'; font-size: 20px; font-weight: 800; letter-spacing: 2px; }}
-            #brandSpeed {{ color: #E6F9EA; }}
+            #appForeground {{ background: {BG}; }}
+            #mainWorkspace, #welcome, #chatView {{ background: transparent; }}
+            #sidebar {{ background: #101512; border-right: 1px solid #202923; }}
+            #brandSpeed, #brandAi {{ font-family: Arial; font-size: 23px; font-weight: 700; }}
+            #brandSpeed {{ color: #EEF5EF; }}
             #brandAi {{ color: {ACCENT}; }}
-            #newChat, #modelButton, #quickButton {{ background: {PANEL_2}; border: 1px solid #23412D; border-radius: 8px; padding: 10px 12px; color: #C6E2CC; text-align: left; }}
-            #newChat:hover, #modelButton:hover, #quickButton:hover {{ border-color: {ACCENT}; background: #1A3322; }}
-            #sectionLabel {{ color: #54715D; font-size: 10px; font-weight: 700; letter-spacing: 1.3px; }}
+            #newChat, #modelButton, #quickButton {{ background: {PANEL_2}; border: 1px solid #28332C; border-radius: 10px; padding: 10px 12px; color: #D6E3D9; text-align: left; }}
+            #newChat:hover, #modelButton:hover, #quickButton:hover {{ border-color: {ACCENT}; background: #202A23; }}
+            #sectionLabel {{ color: #829087; font-size: 10px; font-weight: 700; letter-spacing: 1.2px; }}
             #mutedText {{ color: {MUTED}; padding: 6px 0; }}
-            #recentActive, #recentItem {{ border: none; border-radius: 7px; padding: 9px 10px; text-align: left; font-size: 12px; }}
-            #recentActive {{ background: #0D1B12; color: #C6E2CC; }}
+            #recentScroll {{ background: transparent; }}
+            #recentActive, #recentItem {{ border: none; border-radius: 8px; padding: 10px 11px; text-align: left; font-size: 12px; }}
+            #recentActive {{ background: #1D2821; color: #E5F0E8; border-left: 2px solid {ACCENT}; }}
             #recentItem {{ background: transparent; color: {MUTED}; }}
-            #recentItem:hover {{ background: #102117; color: #C6E2CC; }}
+            #recentItem:hover {{ background: #1A211C; color: #E5F0E8; }}
             #activeDot {{ background: {ACCENT}; border-radius: 2px; }}
-            #recentDot {{ background: #274432; border-radius: 2px; }}
+            #recentDot {{ background: #46534A; border-radius: 2px; }}
             #sidebarFooterCopy {{ color: {MUTED}; font-size: 11px; line-height: 17px; }}
-            #header {{ background: rgba(5, 8, 6, 232); border-bottom: 1px solid #1E3A28; }}
-            #screenTitle {{ font-size: 17px; font-weight: 650; color: #E6F9EA; }}
-            #fastLocal, #signalLabel {{ color: {ACCENT}; font-family: 'IBM Plex Mono'; font-size: 10px; font-weight: 700; letter-spacing: 1.2px; }}
-            #signalBar, #noteRail {{ background: {ACCENT}; border-radius: 2px; }}
-            #headline {{ color: #E6F9EA; font-size: 38px; font-weight: 700; line-height: 1.05; }}
-            #subhead {{ color: {MUTED}; font-size: 14px; padding-top: 10px; }}
-            #quickButton {{ border-radius: 18px; padding: 8px 13px; color: #C6E2CC; font-size: 12px; }}
-            #noteBody {{ color: #C6E2CC; font-size: 12px; line-height: 18px; }}
-            #composer {{ background: rgba(17, 24, 19, 242); border: 1px solid #285337; border-radius: 12px; }}
+            #header {{ background: #0F1411; border-bottom: 1px solid #202923; }}
+            #screenTitle {{ font-size: 16px; font-weight: 650; color: #E8F0E9; }}
+            #fastLocal, #signalLabel {{ color: {ACCENT}; font-size: 10px; font-weight: 700; letter-spacing: 1.1px; }}
+            #signalBar {{ background: {ACCENT}; border-radius: 2px; }}
+            #headline {{ color: #EEF5EF; font-size: 38px; font-weight: 650; }}
+            #subhead {{ color: {MUTED}; font-size: 15px; padding-top: 6px; }}
+            #quickButton {{ border-radius: 18px; padding: 9px 14px; color: #D6E3D9; font-size: 12px; }}
+            #modelHint {{ color: #9BAAA0; font-size: 13px; padding: 8px 0; }}
+            #composer {{ background: #151B17; border: 1px solid #303B33; border-radius: 14px; }}
             #composer:focus-within {{ border-color: {ACCENT}; }}
-            QLineEdit {{ background: transparent; border: none; padding: 7px 4px; color: #F0F0F5; font-size: 14px; }}
-            #sendButton {{ background: {ACCENT}; border: none; border-radius: 8px; color: #031108; font-weight: 800; padding: 10px 15px; }}
-            #sendButton:hover {{ background: #66FF9F; }}
-            #sendButton:disabled {{ background: #214A30; color: #71927A; }}
+            QLineEdit {{ background: transparent; border: none; padding: 8px 6px; color: #F0F5F1; font-size: 14px; }}
+            #sendButton {{ background: {ACCENT}; border: none; border-radius: 9px; color: #092016; font-weight: 700; padding: 10px 17px; }}
+            #sendButton:hover {{ background: #7CEBB5; }}
+            #sendButton:disabled {{ background: #30483A; color: #8CA497; }}
             #metrics, QLabel {{ color: {MUTED}; }}
-            #userBubble {{ background: #14251A; border: 1px solid #285337; border-radius: 12px; }}
-            #assistantBubble {{ background: {PANEL}; border: 1px solid #1E3A28; border-radius: 12px; }}
-            #messageText {{ color: #D9F2DF; font-size: 14px; }}
-            QScrollBar:vertical {{ background: transparent; width: 8px; }}
-            QScrollBar::handle:vertical {{ background: #303243; border-radius: 4px; }}
+            #userBubble {{ background: #202B23; border: 1px solid #35453A; border-radius: 15px; }}
+            #assistantBubble {{ background: #121714; border: 1px solid #242E27; border-radius: 15px; }}
+            #messageRole {{ color: {ACCENT}; font-size: 9px; font-weight: 700; letter-spacing: 1px; }}
+            #messageText {{ color: #E0E9E2; font-size: 14px; }}
+            QScrollBar:vertical {{ background: transparent; width: 7px; margin: 2px; }}
+            QScrollBar::handle:vertical {{ background: #344138; border-radius: 3px; min-height: 28px; }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
         """
 
 

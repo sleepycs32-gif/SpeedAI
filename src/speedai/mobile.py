@@ -14,9 +14,11 @@ from kivy.app import App
 from kivy.clock import Clock
 from kivy.metrics import dp
 from kivy.properties import BooleanProperty, StringProperty
+from kivy.uix.anchorlayout import AnchorLayout
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.filechooser import FileChooserListView
+from kivy.uix.gridlayout import GridLayout
 from kivy.uix.label import Label
 from kivy.uix.modalview import ModalView
 from kivy.uix.screenmanager import Screen, ScreenManager
@@ -27,13 +29,31 @@ from .backend import InferenceBackend, create_backend
 from .storage import ConversationStore
 
 
-BG = (0.02, 0.03, 0.025, 1)
-PANEL = (0.055, 0.085, 0.065, 1)
-PANEL_RAISED = (0.075, 0.12, 0.09, 1)
-NEON = (0.22, 1, 0.53, 1)
+BG = (11 / 255, 15 / 255, 12 / 255, 1)
+PANEL = (21 / 255, 26 / 255, 23 / 255, 1)
+PANEL_RAISED = (27 / 255, 35 / 255, 30 / 255, 1)
+NEON = (101 / 255, 230 / 255, 167 / 255, 1)
 TEXT = (0.9, 0.97, 0.92, 1)
 SOFT = (0.78, 0.89, 0.8, 1)
-MUTED = (0.48, 0.61, 0.53, 1)
+MUTED = (0.53, 0.59, 0.55, 1)
+LINE = (0.15, 0.19, 0.16, 1)
+
+
+class SurfaceButton(Button):
+    """Button with a clean rounded surface that looks consistent on Android."""
+
+    def __init__(self, surface: tuple[float, float, float, float], **kwargs) -> None:
+        from kivy.graphics import Color, RoundedRectangle
+
+        super().__init__(background_normal="", background_down="", background_color=(0, 0, 0, 0), **kwargs)
+        with self.canvas.before:
+            self._surface_color = Color(*surface)
+            self._surface_rect = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(13)])
+        self.bind(pos=self._sync_surface, size=self._sync_surface)
+
+    def _sync_surface(self, *_args: object) -> None:
+        self._surface_rect.pos = self.pos
+        self._surface_rect.size = self.size
 
 
 class SpeedAIApp(App):
@@ -53,7 +73,7 @@ class SpeedAIApp(App):
         self.messages_layout: BoxLayout | None = None
         self.chat_scroll: ScrollView | None = None
 
-        root = BoxLayout(orientation="vertical", spacing=dp(8), padding=(dp(16), dp(12)))
+        root = BoxLayout(orientation="vertical", spacing=dp(10), padding=(dp(18), dp(14)))
         root.canvas.before.clear()
         with root.canvas.before:
             from kivy.graphics import Color, Rectangle
@@ -62,38 +82,48 @@ class SpeedAIApp(App):
             self._background = Rectangle(pos=root.pos, size=root.size)
         root.bind(pos=self._sync_background, size=self._sync_background)
 
-        top = BoxLayout(size_hint_y=None, height=dp(42), spacing=dp(8))
-        top.add_widget(self._label("SPEED", 16, TEXT, bold=True, font="RobotoMono-Regular.ttf"))
-        top.add_widget(self._label("AI", 16, NEON, bold=True, font="RobotoMono-Regular.ttf", width=dp(24)))
+        top = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(5))
+        top.add_widget(self._label("SPEEDAI", 14, TEXT, bold=True, mono=True, width=dp(62)))
         top.add_widget(Label())
-        top.add_widget(self._button("●  LOCAL", self.show_model_picker, accent=True, width=dp(82)))
+        self.home_button = self._button("Home", self._go_home, width=dp(40))
+        top.add_widget(self.home_button)
+        top.add_widget(self._button("Chats", self.show_history, width=dp(44)))
+        top.add_widget(self._button("+", self.new_chat, accent=False, width=dp(34)))
+        self.model_button = self._button("Model", self.show_model_picker, accent=True, width=dp(64))
+        top.add_widget(self.model_button)
         root.add_widget(top)
 
         self.views = ScreenManager()
         home_screen = Screen(name="home")
-        self.home = BoxLayout(orientation="vertical", spacing=dp(12), padding=(dp(8), dp(14)))
-        self.home.add_widget(self._label("PRIVATE AI / READY", 10, NEON, mono=True, height=dp(20)))
-        self.home.add_widget(self._label("Ask. Think.\nMove.", 36, TEXT, bold=True, height=dp(100)))
-        self.home.add_widget(self._label("Fast answers from a model that stays on your device.", 14, MUTED, height=dp(46)))
+        self.home_scroll = ScrollView(do_scroll_x=False, bar_width=dp(2))
+        self.home = BoxLayout(
+            orientation="vertical",
+            spacing=dp(13),
+            padding=(dp(3), dp(24), dp(3), dp(12)),
+            size_hint_y=None,
+        )
+        self.home.bind(minimum_height=self.home.setter("height"))
+        self.home.add_widget(self._label("ON-DEVICE AI", 10, NEON, mono=True, height=dp(20)))
+        self.home.add_widget(self._label("Your AI.\nOn your terms.", 32, TEXT, bold=True, height=dp(92)))
+        self.home.add_widget(self._label(
+            "Private, responsive chat powered by a model on your device.",
+            14, MUTED, height=dp(48),
+        ))
         self.home.add_widget(self._status_card())
-        self.home.add_widget(self._label("QUICK START", 10, MUTED, mono=True, height=dp(22)))
+        self.home.add_widget(self._label("QUICK START", 10, MUTED, mono=True, height=dp(20)))
 
-        actions = BoxLayout(spacing=dp(10), size_hint_y=None, height=dp(152))
-        left = BoxLayout(orientation="vertical", spacing=dp(10))
-        right = BoxLayout(orientation="vertical", spacing=dp(10))
-        for title in ("Explain this", "Summarize"):
-            left.add_widget(self._quick_button(title))
-        for title in ("Brainstorm", "Draft a reply"):
-            right.add_widget(self._quick_button(title))
-        actions.add_widget(left)
-        actions.add_widget(right)
+        actions = GridLayout(cols=2, spacing=dp(9), size_hint_y=None, height=dp(104))
+        for title in ("Explain", "Summarize", "Brainstorm", "Write a reply"):
+            actions.add_widget(self._quick_button(title))
         self.home.add_widget(actions)
-        self.home.add_widget(Label())
-        home_screen.add_widget(self.home)
+        self.home.add_widget(Label(size_hint_y=None, height=dp(10)))
+        self.home.add_widget(self._label("FAST BY DESIGN   ·   PRIVATE BY DEFAULT", 9, MUTED, mono=True, height=dp(20)))
+        self.home_scroll.add_widget(self.home)
+        home_screen.add_widget(self.home_scroll)
         self.views.add_widget(home_screen)
 
         self.chat_scroll = ScrollView(size_hint=(1, 1), do_scroll_x=False)
-        self.messages_layout = BoxLayout(orientation="vertical", spacing=dp(12), size_hint_y=None, padding=(0, dp(8)))
+        self.messages_layout = BoxLayout(orientation="vertical", spacing=dp(12), size_hint_y=None, padding=(0, dp(12)))
         self.messages_layout.bind(minimum_height=self.messages_layout.setter("height"))
         self.chat_scroll.add_widget(self.messages_layout)
         chat_screen = Screen(name="chat")
@@ -101,10 +131,10 @@ class SpeedAIApp(App):
         self.views.add_widget(chat_screen)
         root.add_widget(self.views)
 
-        composer = BoxLayout(size_hint_y=None, height=dp(62), spacing=dp(8), padding=(dp(12), dp(8)))
+        self.composer = BoxLayout(size_hint_y=None, height=0, spacing=dp(8), padding=(dp(4), dp(5)))
         self.prompt = TextInput(
-            hint_text="Write a message…",
-            multiline=True,
+            hint_text="Message SpeedAI",
+            multiline=False,
             size_hint=(1, 1),
             background_normal="",
             background_active="",
@@ -112,19 +142,18 @@ class SpeedAIApp(App):
             foreground_color=TEXT,
             hint_text_color=MUTED,
             cursor_color=NEON,
-            padding=(dp(8), dp(10)),
+            padding=(dp(13), dp(12)),
+            font_size=sp(15),
         )
-        composer.add_widget(self.prompt)
-        self.send_button = self._button("➤", self.send_or_stop, accent=True, width=dp(48))
-        composer.add_widget(self.send_button)
-        root.add_widget(composer)
-        root.add_widget(self._label("WARM MODEL  •  OFFLINE", 9, MUTED, mono=True, height=dp(16)))
-
-        nav = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
-        nav.add_widget(self._button("CHAT", self.new_chat, accent=True))
-        nav.add_widget(self._button("MODELS", self.show_model_picker))
-        nav.add_widget(self._button("HISTORY", self.show_history))
-        root.add_widget(nav)
+        self.prompt.bind(on_text_validate=lambda *_: self.send_or_stop())
+        self.composer.add_widget(self.prompt)
+        self.send_button = self._button("Send", self.send_or_stop, accent=True, width=dp(64))
+        self.send_button.disabled = True
+        self.composer.add_widget(self.send_button)
+        root.add_widget(self.composer)
+        self.footer_status = self._label("CHOOSE A MODEL TO BEGIN", 9, MUTED, mono=True, height=dp(18))
+        root.add_widget(self.footer_status)
+        self.views.bind(current=self._screen_changed)
         self._restore_model()
         return root
 
@@ -162,15 +191,13 @@ class SpeedAIApp(App):
 
     @staticmethod
     def _button(text: str, callback: Callable, *, accent: bool = False, width: float | None = None) -> Button:
-        button = Button(
+        button = SurfaceButton(
+            NEON if accent else PANEL,
             text=text,
             size_hint_x=None if width else 1,
             width=width or 0,
-            background_normal="",
-            background_down="",
-            background_color=NEON if accent else PANEL,
             color=BG if accent else SOFT,
-            font_size=sp(11),
+            font_size=sp(12),
             bold=accent,
         )
         button.bind(on_release=lambda *_: callback())
@@ -178,16 +205,19 @@ class SpeedAIApp(App):
 
     def _quick_button(self, title: str) -> Button:
         button = self._button(title, lambda: self._use_quick_prompt(title))
-        button.background_color = PANEL
+        button._surface_color.rgba = PANEL_RAISED
+        button.color = TEXT
         button.size_hint_y = 1
         return button
 
     def _status_card(self) -> Button:
-        card = self._button("●  No model selected  ·  CHOOSE MODEL", self.show_model_picker)
+        card = self._button("No model selected   ·   Choose a model", self.show_model_picker)
         card.size_hint_y = None
-        card.height = dp(46)
-        card.background_color = PANEL_RAISED
+        card.height = dp(58)
+        card._surface_color.rgba = PANEL
         card.color = SOFT
+        card.halign = "left"
+        card.padding = (dp(14), 0)
         self.status_card = card
         return card
 
@@ -224,7 +254,9 @@ class SpeedAIApp(App):
         self.current_model = path
         self.model_name = path.name
         self.model_status = "Loading model…"
-        self.status_card.text = f"◌  {path.name}  ·  LOADING"
+        self.status_card.text = f"Loading model   ·   {path.name}"
+        self.model_button.text = "Loading"
+        self.footer_status.text = "LOADING MODEL  ·  PLEASE WAIT"
         self.send_button.disabled = True
         self.store.set_setting("last_model", str(path))
 
@@ -243,42 +275,76 @@ class SpeedAIApp(App):
 
     def _model_loaded(self, path: Path) -> None:
         self.model_status = "Ready"
-        self.status_card.text = f"●  {path.name}  ·  READY"
+        self.status_card.text = f"Model ready   ·   {path.name}"
         self.status_card.color = NEON
+        self.model_button.text = "Ready"
+        self.footer_status.text = "MODEL READY  ·  ON DEVICE"
         self.send_button.disabled = False
 
     def _set_error(self, message: str) -> None:
         self.model_status = message
-        self.status_card.text = f"!  {message[:44]}"
+        self.status_card.text = f"Model issue   ·   {message[:42]}"
         self.status_card.color = (1, 0.45, 0.38, 1)
-        self.send_button.disabled = False
+        self.footer_status.text = "MODEL NEEDS ATTENTION"
+        self.send_button.disabled = self.engine is None
 
     def _use_quick_prompt(self, title: str) -> None:
         prompts = {
-            "Explain this": "Explain this simply: ",
+            "Explain": "Explain this simply: ",
             "Brainstorm": "Help me brainstorm ideas for ",
             "Summarize": "Summarize this: ",
-            "Draft a reply": "Draft a concise reply to: ",
+            "Write a reply": "Draft a concise reply to: ",
         }
         self.prompt.text = prompts[title]
+        self._show_chat()
         self.prompt.focus = True
 
     def _show_chat(self) -> None:
         self.views.current = "chat"
 
+    def _go_home(self) -> None:
+        self.views.current = "home"
+
+    def _screen_changed(self, _manager: ScreenManager, name: str) -> None:
+        self.composer.height = dp(66) if name == "chat" else 0
+        self.composer.opacity = 1 if name == "chat" else 0
+        self.composer.disabled = name != "chat"
+        self.home_button.disabled = name == "home"
+        self.home_button.opacity = 0.5 if name == "home" else 1
+
     def _add_message(self, text: str, *, user: bool) -> Label:
+        from kivy.graphics import Color, RoundedRectangle
+
+        anchor = AnchorLayout(
+            anchor_x="right" if user else "left",
+            size_hint=(1, None),
+            height=dp(48),
+            padding=(dp(2), dp(2)),
+        )
         bubble = Label(
             text=text,
-            size_hint_y=None,
-            height=dp(48),
-            padding=(dp(12), dp(10)),
+            size_hint=(0.86, None),
+            height=dp(44),
+            padding=(dp(14), dp(11)),
             color=TEXT if user else SOFT,
-            halign="right" if user else "left",
+            halign="left",
             valign="middle",
-            text_size=(self.root.width * 0.84, None),
         )
-        bubble.bind(texture_size=lambda obj, size: setattr(obj, "height", max(dp(42), size[1] + dp(18))))
-        self.messages_layout.add_widget(bubble)
+        bubble.text_size = (self.root.width * 0.78, None)
+        with bubble.canvas.before:
+            Color(*(PANEL_RAISED if user else PANEL))
+            shape = RoundedRectangle(pos=bubble.pos, size=bubble.size, radius=[dp(15)])
+        bubble.bind(pos=lambda obj, _v: setattr(shape, "pos", obj.pos))
+        bubble.bind(size=lambda obj, _v: setattr(shape, "size", obj.size))
+
+        def resize_message(_label: Label, texture_size: tuple[float, float]) -> None:
+            bubble.height = max(dp(44), texture_size[1] + dp(22))
+            anchor.height = bubble.height + dp(4)
+
+        bubble.bind(texture_size=resize_message)
+        bubble.bind(size=lambda obj, _v: setattr(obj, "text_size", (obj.width - dp(28), None)))
+        anchor.add_widget(bubble)
+        self.messages_layout.add_widget(anchor)
         self.chat_scroll.scroll_y = 0
         return bubble
 
@@ -307,8 +373,9 @@ class SpeedAIApp(App):
             for role, content in self.store.get_messages(self.conversation_id)
         ]
         self.generating = True
-        self.send_button.text = "■"
+        self.send_button.text = "Stop"
         self.send_button.background_color = PANEL_RAISED
+        self.footer_status.text = "GENERATING  ·  ON DEVICE"
 
         def worker() -> None:
             try:
@@ -329,15 +396,16 @@ class SpeedAIApp(App):
 
     def _generation_finished(self, answer: str) -> None:
         self.generating = False
-        self.send_button.text = "➤"
+        self.send_button.text = "Send"
         self.send_button.background_color = NEON
+        self.footer_status.text = "MODEL READY  ·  ON DEVICE"
         if answer and self.conversation_id is not None:
             self.store.save_message(self.conversation_id, "assistant", answer)
         self.store.touch_conversation(self.conversation_id)
 
     def _generation_failed(self, message: str) -> None:
         self.generating = False
-        self.send_button.text = "➤"
+        self.send_button.text = "Send"
         self._set_error(message)
 
     def new_chat(self) -> None:
@@ -345,7 +413,9 @@ class SpeedAIApp(App):
             return
         self.conversation_id = None
         self.messages_layout.clear_widgets()
-        self.views.current = "home"
+        self.views.current = "chat"
+        self.prompt.text = ""
+        self.prompt.focus = True
 
     def show_history(self) -> None:
         rows = self.store.list_conversations(limit=30)
