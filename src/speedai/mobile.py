@@ -6,6 +6,9 @@ backend, which selects llama.cpp on Android and llama-cpp-python on desktop.
 
 from __future__ import annotations
 
+import os
+import shutil
+import sys
 import threading
 from pathlib import Path
 from typing import Callable
@@ -227,6 +230,10 @@ class SpeedAIApp(App):
             self._load_model(Path(path))
 
     def show_model_picker(self) -> None:
+        if sys.platform == "android" or "ANDROID_ARGUMENT" in os.environ:
+            self._show_android_model_picker()
+            return
+
         try:
             from plyer import filechooser
 
@@ -242,6 +249,116 @@ class SpeedAIApp(App):
             content.add_widget(self._button("Load selected model", lambda: self._select_file(chooser.selection, picker), accent=True))
             picker.add_widget(content)
             picker.open()
+
+    def _show_android_model_picker(self) -> None:
+        """Use Android's Storage Access Framework, then import into app storage."""
+        try:
+            from android import activity, mActivity
+            from jnius import autoclass
+
+            Intent = autoclass("android.content.Intent")
+            self._android_picker_request = 4817
+            if not hasattr(self, "_android_picker_handler"):
+                self._android_picker_activity = activity
+                self._android_picker_handler = self._on_android_model_selected
+                activity.bind(on_activity_result=self._android_picker_handler)
+
+            intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            intent.addCategory(Intent.CATEGORY_OPENABLE)
+            intent.setType("*/*")
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            mActivity.startActivityForResult(intent, self._android_picker_request)
+            self.footer_status.text = "CHOOSE A GGUF MODEL FILE"
+        except Exception as exc:
+            self._set_error(f"Could not open Android file picker: {exc}")
+
+    def _on_android_model_selected(self, request_code: int, result_code: int, data: object) -> None:
+        if request_code != getattr(self, "_android_picker_request", None):
+            return
+        if data is None:
+            return
+
+        try:
+            from android import mActivity
+            from jnius import autoclass
+
+            Activity = autoclass("android.app.Activity")
+            Intent = autoclass("android.content.Intent")
+            if result_code != Activity.RESULT_OK:
+                return
+            uri = data.getData()
+            if uri is None:
+                self._set_error("Android did not return a model file.")
+                return
+
+            resolver = mActivity.getContentResolver()
+            grant_flags = data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION
+            try:
+                resolver.takePersistableUriPermission(uri, grant_flags)
+            except Exception:
+                # We copy the document immediately, so a non-persistable grant is fine.
+                pass
+
+            self.model_button.disabled = True
+            self.status_card.text = "Importing model into SpeedAI…"
+            self.footer_status.text = "COPYING MODEL  ·  KEEP SPEEDAI OPEN"
+            threading.Thread(
+                target=self._import_android_document,
+                args=(resolver, uri),
+                daemon=True,
+            ).start()
+        except Exception as exc:
+            self._set_error(f"Could not access selected file: {exc}")
+
+    def _import_android_document(self, resolver: object, uri: object) -> None:
+        """Copy a SAF document to a normal path readable by the native backend."""
+        temporary_path: Path | None = None
+        try:
+            from jnius import autoclass
+
+            OpenableColumns = autoclass("android.provider.OpenableColumns")
+            cursor = resolver.query(uri, [OpenableColumns.DISPLAY_NAME], None, None, None)
+            if cursor is None:
+                raise OSError("Android could not read the selected file details.")
+            try:
+                name_index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if name_index < 0 or not cursor.moveToFirst():
+                    raise OSError("Android could not determine the selected filename.")
+                display_name = str(cursor.getString(name_index))
+            finally:
+                cursor.close()
+
+            filename = display_name.replace("\\", "/").rsplit("/", 1)[-1].strip()
+            if not filename.lower().endswith(".gguf"):
+                raise ValueError("Choose a .gguf model file.")
+
+            model_dir = Path(self.user_data_dir) / "models"
+            model_dir.mkdir(parents=True, exist_ok=True)
+            destination = model_dir / filename
+            temporary_path = destination.with_name(destination.name + ".partial")
+
+            descriptor = resolver.openFileDescriptor(uri, "r")
+            if descriptor is None:
+                raise OSError("Android could not open this model file.")
+            file_descriptor = descriptor.detachFd()
+            with os.fdopen(file_descriptor, "rb") as source, temporary_path.open("wb") as target:
+                shutil.copyfileobj(source, target, length=4 * 1024 * 1024)
+            temporary_path.replace(destination)
+            Clock.schedule_once(lambda _dt, path=destination: self._finish_android_import(path), 0)
+        except Exception as exc:
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
+            message = str(exc)
+            Clock.schedule_once(lambda _dt, error=message: self._android_import_failed(error), 0)
+
+    def _finish_android_import(self, path: Path) -> None:
+        self.model_button.disabled = False
+        self._load_model(path)
+
+    def _android_import_failed(self, message: str) -> None:
+        self.model_button.disabled = False
+        self._set_error(f"Model import failed: {message}")
 
     def _select_file(self, selection: object, modal: ModalView | None = None) -> None:
         paths = selection if isinstance(selection, (list, tuple)) else []
