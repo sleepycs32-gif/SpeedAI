@@ -34,6 +34,7 @@ from kivy.uix.modalview import ModalView
 from kivy.uix.screenmanager import Screen, ScreenManager
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
+from kivy.uix.widget import Widget
 
 from .backend import InferenceBackend, create_backend
 from .storage import ConversationStore
@@ -93,12 +94,12 @@ class SpeedAIApp(App):
         root.bind(pos=self._sync_background, size=self._sync_background)
 
         top = BoxLayout(size_hint_y=None, height=dp(54), spacing=dp(8), padding=(dp(12), dp(6)))
-        self.sidebar_button = self._button("☰", self.show_history, width=dp(42))
+        self.sidebar_button = self._button("Menu", self.show_history, width=dp(52))
         top.add_widget(self.sidebar_button)
-        self.model_button = self._button("SpeedAI  ▾", self.show_models)
+        self.model_button = self._button("SpeedAI", self.show_models)
         self.model_button.color = TEXT
         top.add_widget(self.model_button)
-        self.new_chat_button = self._button("＋", self.new_chat, width=dp(42))
+        self.new_chat_button = self._button("+", self.new_chat, width=dp(42))
         top.add_widget(self.new_chat_button)
         root.add_widget(top)
 
@@ -152,7 +153,7 @@ class SpeedAIApp(App):
         )
         self.models_content.bind(minimum_height=self.models_content.setter("height"))
         self.models_content.add_widget(self._label("MODELS", 11, NEON, bold=True, mono=True, height=dp(20)))
-        self.models_content.add_widget(self._label("Your local library", 28, TEXT, bold=True, height=dp(42)))
+        self.models_content.add_widget(self._label("Your local library", 24, TEXT, bold=True, height=dp(38)))
         self.models_content.add_widget(self._label(
             "Models stay on this device. Import a GGUF file or download one from Hugging Face.",
             13, MUTED, height=dp(48),
@@ -201,7 +202,7 @@ class SpeedAIApp(App):
         )
         self.prompt.bind(on_text_validate=lambda *_: self.send_or_stop())
         self.composer.add_widget(self.prompt)
-        self.send_button = self._button("↑", self.send_or_stop, accent=True, width=dp(42))
+        self.send_button = self._button("Send", self.send_or_stop, accent=True, width=dp(58))
         self.send_button.disabled = True
         self.composer.add_widget(self.send_button)
         root.add_widget(self.composer)
@@ -215,11 +216,39 @@ class SpeedAIApp(App):
         self.bottom_nav.add_widget(self.home_tab)
         self.bottom_nav.add_widget(self.models_tab)
         root.add_widget(self.bottom_nav)
+        self.safe_bottom_inset = Widget(size_hint_y=None, height=0)
+        root.add_widget(self.safe_bottom_inset)
         self.views.bind(current=self._screen_changed)
         self._screen_changed(self.views, "home")
         self._refresh_models_screen()
         self._restore_model()
+        if sys.platform == "android" or "ANDROID_ARGUMENT" in os.environ:
+            Clock.schedule_once(self._apply_android_bottom_inset, 1)
         return root
+
+    def _apply_android_bottom_inset(self, _dt: float) -> None:
+        """Keep the bottom tabs clear of Android 15's edge-to-edge nav bar."""
+        try:
+            from jnius import autoclass
+            from android import mActivity
+
+            decor = mActivity.getWindow().getDecorView()
+            insets = decor.getRootWindowInsets()
+            if insets is None:
+                return
+            sdk = autoclass("android.os.Build$VERSION").SDK_INT
+            if sdk >= 30:
+                inset_type = autoclass("android.view.WindowInsets$Type")
+                pixels = insets.getInsets(inset_type.navigationBars()).bottom
+            else:
+                resources = mActivity.getResources()
+                resource_id = resources.getIdentifier("navigation_bar_height", "dimen", "android")
+                pixels = resources.getDimensionPixelSize(resource_id) if resource_id else 0
+            density = mActivity.getResources().getDisplayMetrics().density
+            self.safe_bottom_inset.height = dp(pixels / density) if density else 0
+        except Exception:
+            # Leave the default layout intact on Android versions without inset APIs.
+            return
 
     def _sync_background(self, widget: BoxLayout, _value: object) -> None:
         self._background.pos = widget.pos
@@ -974,7 +1003,7 @@ class SpeedAIApp(App):
 
     def _generation_finished(self, answer: str, metrics: dict[str, float | int | None]) -> None:
         self.generating = False
-        self.send_button.text = "↑"
+        self.send_button.text = "Send"
         self.send_button.background_color = NEON
         first_token = metrics.get("time_to_first_token")
         total = metrics.get("total_seconds")
@@ -990,7 +1019,7 @@ class SpeedAIApp(App):
 
     def _generation_failed(self, message: str) -> None:
         self.generating = False
-        self.send_button.text = "↑"
+        self.send_button.text = "Send"
         self._set_error(message)
 
     def _regenerate(self, bubble: Label) -> None:
