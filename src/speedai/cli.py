@@ -6,7 +6,7 @@ import argparse
 import os
 import sys
 
-from .engine import LocalEngine
+from .engine import DEFAULT_MAX_TOKENS, LocalEngine
 
 
 def _format_seconds(value: object) -> str:
@@ -30,7 +30,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="CPU threads (default: llama.cpp decides)",
     )
-    parser.add_argument("--max-tokens", type=int, default=256)
+    parser.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS)
     parser.add_argument("--temperature", type=float, default=0.2)
     return parser
 

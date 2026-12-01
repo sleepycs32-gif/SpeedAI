@@ -35,7 +35,7 @@ from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
 from kivy.uix.widget import Widget
 
-from .backend import InferenceBackend, create_backend
+from .backend import DEFAULT_MAX_TOKENS, InferenceBackend, create_backend
 from .storage import ConversationStore
 
 
@@ -1002,6 +1002,8 @@ class SpeedAIApp(App):
             self.store.save_message(self.conversation_id, "assistant", answer)
             if self.assistant_label is not None:
                 self._add_assistant_actions(self.assistant_label, can_regenerate=True)
+        if token_count >= DEFAULT_MAX_TOKENS:
+            self.footer_status.text = f"RESPONSE LIMIT REACHED ({DEFAULT_MAX_TOKENS:,}) - ask to continue"
         self.store.touch_conversation(self.conversation_id)
 
     def _generation_failed(self, message: str) -> None:

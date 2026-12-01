@@ -13,6 +13,8 @@ from threading import Event
 from time import perf_counter
 from typing import Iterator
 
+DEFAULT_MAX_TOKENS = 1536
+
 
 @dataclass(frozen=True)
 class GenerationStats:
@@ -87,7 +89,7 @@ class LocalEngine:
         self,
         prompt: str,
         *,
-        max_tokens: int = 256,
+        max_tokens: int = DEFAULT_MAX_TOKENS,
         temperature: float = 0.2,
     ) -> tuple[Iterator[str], dict[str, float | int | None]]:
         """Stream a single-turn prompt."""
@@ -102,7 +104,7 @@ class LocalEngine:
         self,
         messages: list[dict[str, str]],
         *,
-        max_tokens: int = 256,
+        max_tokens: int = DEFAULT_MAX_TOKENS,
         temperature: float = 0.2,
     ) -> tuple[Iterator[str], dict[str, float | int | None]]:
         """Return a streaming iterator and a mutable timing record.

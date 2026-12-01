@@ -11,6 +11,8 @@ from pathlib import Path
 from time import perf_counter
 from typing import Iterator, Protocol
 
+from .engine import DEFAULT_MAX_TOKENS
+
 
 class InferenceBackend(Protocol):
     """Small contract needed by chat views and background workers."""
@@ -24,7 +26,7 @@ class InferenceBackend(Protocol):
         self,
         messages: list[dict[str, str]],
         *,
-        max_tokens: int = 256,
+        max_tokens: int = DEFAULT_MAX_TOKENS,
         temperature: float = 0.2,
     ) -> tuple[Iterator[str], dict[str, float | int | None]]: ...
 
@@ -102,7 +104,7 @@ class AndroidLlamaBackend:
         self,
         messages: list[dict[str, str]],
         *,
-        max_tokens: int = 256,
+        max_tokens: int = DEFAULT_MAX_TOKENS,
         temperature: float = 0.2,
     ) -> tuple[Iterator[str], dict[str, float | int | None]]:
         self.load()
