@@ -16,6 +16,20 @@ jobs:
       - name: Check out SpeedAI
         uses: actions/checkout@v4
 
+      - name: Restore Android build cache
+        id: android-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer
+            .buildozer
+            native/build-android
+            native/libs/arm64-v8a
+            ~/.cache/pip
+          key: ${{ runner.os }}-speedai-android-${{ hashFiles('buildozer.spec', 'native/CMakeLists.txt', 'native/build_android.sh', 'native/speedai_llama.cpp') }}
+          restore-keys: |
+            ${{ runner.os }}-speedai-android-
+
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
@@ -45,6 +59,7 @@ jobs:
       # This first pass lets Buildozer download and prepare the SDK and NDK.
       # The final APK is rebuilt after the native llama.cpp library is added.
       - name: Bootstrap Android SDK and NDK
+        if: steps.android-cache.outputs.cache-hit != 'true'
         run: |
           cp buildozer.spec /tmp/buildozer.spec
           sed -i '/^android.add_libs_arm64_v8a = /d' buildozer.spec
@@ -58,7 +73,9 @@ jobs:
           bash native/build_android.sh
 
       - name: Build final APK
-        run: buildozer android debug
+        run: |
+          rm -rf .buildozer/android/app
+          buildozer android debug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
