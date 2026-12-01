@@ -186,7 +186,6 @@ class SpeedAIApp(App):
             self._composer_surface = RoundedRectangle(pos=self.composer.pos, size=self.composer.size, radius=[dp(22)])
         self.composer.bind(pos=lambda obj, _v: setattr(self._composer_surface, "pos", obj.pos))
         self.composer.bind(size=lambda obj, _v: setattr(self._composer_surface, "size", obj.size))
-        self.composer.add_widget(self._button("+", self.show_model_actions, width=dp(40)))
         self.prompt = TextInput(
             hint_text="Message SpeedAI",
             multiline=False,
@@ -831,30 +830,6 @@ class SpeedAIApp(App):
     def show_models(self) -> None:
         self._refresh_models_screen()
         self.views.current = "models"
-
-    def show_model_actions(self) -> None:
-        modal = ModalView(size_hint=(0.86, None), height=dp(218), background_color=BG)
-        content = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(9))
-        content.add_widget(self._label("ADD A MODEL", 12, NEON, bold=True, mono=True, height=dp(24)))
-        local_button = self._button("Choose from this phone", lambda: self._open_model_picker_from_modal(modal))
-        local_button.size_hint_y = None
-        local_button.height = dp(48)
-        content.add_widget(local_button)
-        hf_button = self._button("Get from Hugging Face", lambda: self._open_hf_from_modal(modal), accent=True)
-        hf_button.size_hint_y = None
-        hf_button.height = dp(48)
-        content.add_widget(hf_button)
-        content.add_widget(self._button("Cancel", modal.dismiss))
-        modal.add_widget(content)
-        modal.open()
-
-    def _open_model_picker_from_modal(self, modal: ModalView) -> None:
-        modal.dismiss()
-        self.show_model_picker()
-
-    def _open_hf_from_modal(self, modal: ModalView) -> None:
-        modal.dismiss()
-        self.show_huggingface_import()
 
     def _refresh_models_screen(self) -> None:
         if not hasattr(self, "models_list"):
