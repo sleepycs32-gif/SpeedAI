@@ -1,0 +1,13 @@
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+bin/
+.buildozer/
+native/build-android/
+native/libs/arm64-v8a/*.so
+*.gguf

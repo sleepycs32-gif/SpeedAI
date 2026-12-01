@@ -1,0 +1,68 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out SpeedAI
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install system build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git zip unzip autoconf libtool pkg-config \
+            zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo6 cmake \
+            libffi-dev libssl-dev automake autopoint gettext
+
+      - name: Install Buildozer
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install buildozer setuptools "cython==0.29.34"
+
+      # This first pass lets Buildozer download and prepare the SDK and NDK.
+      # The final APK is rebuilt after the native llama.cpp library is added.
+      - name: Bootstrap Android SDK and NDK
+        run: |
+          cp buildozer.spec /tmp/buildozer.spec
+          sed -i '/^android.add_libs_arm64_v8a = /d' buildozer.spec
+          buildozer android debug
+          cp /tmp/buildozer.spec buildozer.spec
+
+      - name: Build native llama.cpp library
+        run: |
+          export ANDROID_NDK_HOME="$HOME/.buildozer/android/platform/android-ndk-r28c"
+          test -f "$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake"
+          bash native/build_android.sh
+
+      - name: Build final APK
+        run: buildozer android debug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: speedai-android-debug
+          path: bin/*.apk
+          if-no-files-found: error

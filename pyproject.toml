@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "speedai"
+version = "0.1.0"
+description = "A speed-first, private local AI app for desktop and Android."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+inference = ["llama-cpp-python>=0.3.0"]
+desktop = ["PySide6>=6.7"]
+mobile = ["Kivy>=2.3.0", "plyer>=2.1.0"]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+speedai = "speedai.cli:main"
+speedai-desktop = "speedai.desktop:main"
+speedai-mobile = "speedai.mobile:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
