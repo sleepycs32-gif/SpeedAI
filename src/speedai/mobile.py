@@ -28,7 +28,6 @@ from kivy.uix.anchorlayout import AnchorLayout
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.filechooser import FileChooserListView
-from kivy.uix.gridlayout import GridLayout
 from kivy.uix.label import Label
 from kivy.uix.modalview import ModalView
 from kivy.uix.screenmanager import Screen, ScreenManager
@@ -127,17 +126,10 @@ class SpeedAIApp(App):
             "Private chat, powered by a model on your phone.",
             14, MUTED, height=dp(42),
         ))
-        self.home.add_widget(self._label("TRY A STARTER", 10, MUTED, mono=True, height=dp(20)))
-
-        actions = GridLayout(cols=2, spacing=dp(9), size_hint_y=None, height=dp(112))
-        for title in ("Explain", "Summarize", "Brainstorm", "Write a reply"):
-            actions.add_widget(self._quick_button(title))
-        self.home.add_widget(actions)
         self.home.add_widget(self._label(
             "Choose a model from the title above to start chatting.",
             12, MUTED, height=dp(38),
         ))
-        self.home.add_widget(Label())
         self.home_scroll.add_widget(self.home)
         home_screen.add_widget(self.home_scroll)
         self.views.add_widget(home_screen)
@@ -331,13 +323,6 @@ class SpeedAIApp(App):
             bold=accent,
         )
         button.bind(on_release=lambda *_: callback())
-        return button
-
-    def _quick_button(self, title: str) -> Button:
-        button = self._button(title, lambda: self._use_quick_prompt(title))
-        button._surface_color.rgba = PANEL_RAISED
-        button.color = TEXT
-        button.size_hint_y = 1
         return button
 
     def _status_card(self) -> Button:
@@ -834,17 +819,6 @@ class SpeedAIApp(App):
         self.footer_status.text = "Model needs attention"
         self.send_button.disabled = self.engine is None
         self._refresh_models_screen()
-
-    def _use_quick_prompt(self, title: str) -> None:
-        prompts = {
-            "Explain": "Explain this simply: ",
-            "Brainstorm": "Help me brainstorm ideas for ",
-            "Summarize": "Summarize this: ",
-            "Write a reply": "Draft a concise reply to: ",
-        }
-        self.prompt.text = prompts[title]
-        self._show_chat()
-        self.prompt.focus = True
 
     def _show_chat(self) -> None:
         self.views.current = "chat"
